@@ -1,0 +1,5 @@
+digen_fifo
+*.log
+output/
+pdgf/logs/
+pdgf/plugins/digen-clickhouse.jar

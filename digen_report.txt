@@ -1,0 +1,15 @@
+TPC-DI Data Generation Report
+=============================
+
+Start Time: 2026-12-16T17:58:53+0300
+End Time: 2026-12-16T18:03:42+0300
+DIGen Version: 1.1.0
+Scale Factor: 1000
+AuditTotalRecordsSummaryWriter - TotalRecords for Batch1: 1603313158
+AuditTotalRecordsSummaryWriter - TotalRecords for Batch2: 6770636
+AuditTotalRecordsSummaryWriter - TotalRecords for Batch3: 6770753
+AuditTotalRecordsSummaryWriter - TotalRecords all Batches: 1616854547 5658798.52 records/second
+
+Command options used: -sf 1000 -o . -ch http://127.0.0.1:8123 -database tpcdi_src 
+PDGF Version: PDGF v2.5_#1343_b4177
+Java version: Red Hat, Inc. 25.0.5
