@@ -1,6 +1,6 @@
 digen_fifo
 *.log
-output/
+/output/
 pdgf/logs/
 target/
 .idea
