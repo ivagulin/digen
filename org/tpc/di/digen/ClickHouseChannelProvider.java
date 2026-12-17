@@ -52,8 +52,10 @@ public class ClickHouseChannelProvider implements OutputFileWriter.ChannelProvid
     private static final AtomicLong rows = new AtomicLong();
     private static final AtomicLong bytes = new AtomicLong();
     private static final AtomicLong tables = new AtomicLong();
-    private static volatile long startedAt;
     private static volatile boolean progressStarted;
+    private static volatile boolean mergesPaused;
+    private static long progressAt;
+    private static long progressBytes;
 
     private final String baseUrl;
     private final String database;
@@ -77,8 +79,24 @@ public class ClickHouseChannelProvider implements OutputFileWriter.ChannelProvid
 
     /** SELECT 1 and create the database. Called from DIGen before PDGF starts. */
     public static void prepare(String url, String database) throws IOException {
-        new ClickHouseChannelProvider(url, database, "").exec("SELECT 1", null);
-        new ClickHouseChannelProvider(url, database, "").exec("CREATE DATABASE IF NOT EXISTS " + quote(database), null);
+        ClickHouseChannelProvider client = new ClickHouseChannelProvider(url, database, "");
+        client.exec("SELECT 1", null);
+        client.exec("CREATE DATABASE IF NOT EXISTS " + quote(database), null);
+        // Merges are stopped per table in ensureTable. Resume them when the load ends.
+        if (!mergesPaused) {
+            mergesPaused = true;
+            final String resumeUrl = client.baseUrl;
+            final String resumeDb = database;
+            Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        new ClickHouseChannelProvider(resumeUrl, resumeDb, "").exec("SYSTEM START MERGES", null);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }, "digen-clickhouse-merges"));
+        }
     }
 
     @Override
@@ -119,6 +137,8 @@ public class ClickHouseChannelProvider implements OutputFileWriter.ChannelProvid
                     throw new IOException(msg);
                 }
                 exec("CREATE TABLE " + qualified + " (" + ddl + ") ENGINE = MergeTree ORDER BY tuple()", null);
+                // Merges rewrite parts while the insert is still running and saturate the disk.
+                exec("SYSTEM STOP MERGES " + qualified, null);
                 created.add(qualified);
                 tables.incrementAndGet();
                 System.out.println("digen clickhouse create " + database + "." + table);
@@ -411,7 +431,8 @@ public class ClickHouseChannelProvider implements OutputFileWriter.ChannelProvid
                 return;
             }
             progressStarted = true;
-            startedAt = System.currentTimeMillis();
+            progressAt = System.currentTimeMillis();
+            progressBytes = bytes.get();
             Thread t = new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -484,8 +505,16 @@ public class ClickHouseChannelProvider implements OutputFileWriter.ChannelProvid
 
     static void logProgress() {
         long b = bytes.get();
-        long elapsed = Math.max(1, System.currentTimeMillis() - startedAt);
-        double mibPerS = (b / 1048576.0) / (elapsed / 1000.0);
+        long now = System.currentTimeMillis();
+        long elapsed;
+        long delta;
+        synchronized (DDL) {
+            elapsed = Math.max(1, now - progressAt);
+            delta = b - progressBytes;
+            progressAt = now;
+            progressBytes = b;
+        }
+        double mibPerS = (delta / 1048576.0) / (elapsed / 1000.0);
         System.out.println(String.format(
                 "digen clickhouse %.2f GiB  %d rows  %.0f MiB/s  tables=%d",
                 b / 1073741824.0, rows.get(), mibPerS, tables.get()));
