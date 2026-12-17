@@ -1,21 +1,13 @@
 package org.tpc.di.digen;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.net.JarURLConnection;
-import java.net.URL;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Enumeration;
 import java.util.List;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
-import java.util.jar.JarOutputStream;
 
 import org.apache.commons.cli.BasicParser;
 import org.apache.commons.cli.CommandLine;
@@ -30,10 +22,8 @@ public class DIGen {
     static final String PDGF_GENERATION_FILE = "tpc-di-generation.xml";
     static final String PDGF_CONFIG_DIR = "config";
     static final String PDGF_HOME = Configuration.getString("PDGF_HOME");
-    static final String PDGF_JAR = "pdgf.jar";
     static final String PDGF_OUTDIR = "output";
     static final String REPORT_FILE = "digen_report.txt";
-    static final String PDGF_JVMOPTION = "-Xmx32g";
     static final int DEFAULT_SF = 5;
     static final int SF_UNIT = 1000;
     private boolean DEBUG = false;
@@ -70,7 +60,7 @@ public class DIGen {
         OptionBuilder.hasArg();
         options.addOption(OptionBuilder.create("o"));
         OptionBuilder.withArgName("JVM options");
-        OptionBuilder.withDescription("JVM options. E.g. -jvm \"-Xms1g -Xmx2g\"");
+        OptionBuilder.withDescription("JVM options such as -Xmx belong on the java command that starts DIGen. -jvm exits with that reminder.");
         OptionBuilder.hasArg();
         options.addOption(OptionBuilder.create("jvm"));
         OptionBuilder.withArgName("url");
@@ -86,7 +76,7 @@ public class DIGen {
             if (cmdline.hasOption("h")) {
                 System.out.println("DIGen Version: 1.1.0");
                 HelpFormatter formatter = new HelpFormatter();
-                formatter.printHelp("java -jar DIGen.jar [options]", options);
+                formatter.printHelp("java -jar target/pdgf.jar [options]", options);
                 System.exit(255);
             } else if (cmdline.hasOption("v")) {
                 System.out.println("DIGen Version: 1.1.0");
@@ -110,24 +100,14 @@ public class DIGen {
                 }
                 System.out.println("DIGen writing directly to ClickHouse " + this.clickhouseUrl + " database " + this.clickhouseDatabase);
             }
-            String javabin = String.valueOf(System.getProperty("java.home")) + File.separator + "bin" + File.separator + "java";
+            if (cmdline.hasOption("jvm")) {
+                System.err.println("Pass JVM options to the java command that starts DIGen.");
+                System.err.println("Example: java -Xmx32g --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED -jar target/pdgf.jar ...");
+                System.exit(-1);
+            }
             if (this.pdgfArgs == null) {
                 this.pdgfArgs = new ArrayList<String>();
             }
-            this.pdgfArgs.add(javabin);
-            if (cmdline.hasOption("jvm")) {
-                this.pdgfArgs.addAll(Arrays.asList(cmdline.getOptionValue("jvm").split(" ")));
-            } else {
-                this.pdgfArgs.add(PDGF_JVMOPTION);
-            }
-            // java -jar uses the application class loader, which is not a
-            // URLClassLoader on Java 9+. PDGF casts it and adds plugin jars
-            // through URLClassLoader.addURL.
-            this.pdgfArgs.add("--add-opens=java.base/java.net=ALL-UNNAMED");
-            this.pdgfArgs.add("--add-opens=java.base/java.lang=ALL-UNNAMED");
-            this.pdgfArgs.add("-cp");
-            this.pdgfArgs.add(digenClasspath());
-            this.pdgfArgs.add("org.tpc.di.digen.PdGfLaunch");
             this.pdgfArgs.add("-closeWhenDone");
             this.pdgfArgs.add("-start");
             this.pdgfArgs.add("-sf");
@@ -166,19 +146,6 @@ public class DIGen {
                 String reportfile = String.valueOf(outdir.getAbsolutePath()) + File.separator + REPORT_FILE;
                 this.report.setFilename(reportfile);
             }
-            if (this.clickhouseUrl != null) {
-                try {
-                    installClickHouseProvider();
-                } catch (IOException e) {
-                    System.err.println("Unable to install ClickHouse output provider: " + e.getMessage());
-                    System.exit(-1);
-                }
-                // JVM -D flags must precede -jar. Insert them after the java binary.
-                this.pdgfArgs.add(1, "-Ddigen.ch.outdir=" + this.outputDirForTables);
-                this.pdgfArgs.add(1, "-Ddigen.ch.database=" + this.clickhouseDatabase);
-                this.pdgfArgs.add(1, "-Ddigen.ch.url=" + this.clickhouseUrl);
-                this.pdgfArgs.add(1, "-DFileChannelProvider=org.tpc.di.digen.ClickHouseChannelProvider");
-            }
             if (this.DEBUG) {
                 System.out.println(this.pdgfArgs);
             }
@@ -189,152 +156,105 @@ public class DIGen {
         }
     }
 
-    /**
-     * PDGF is launched with {@code -jar}, which ignores the DIGen classpath.
-     * Drop the provider into {@code plugins/} so PDGF's classloader finds
-     * {@code -DFileChannelProvider}.
-     */
-    private void installClickHouseProvider() throws IOException {
-        File plugins = new File(PDGF_HOME, "plugins");
-        if (!plugins.isDirectory() && !plugins.mkdirs()) {
-            throw new IOException("cannot create " + plugins.getAbsolutePath());
-        }
-        File dest = new File(plugins, "digen-clickhouse.jar");
-        URL src = ClickHouseChannelProvider.class.getResource("ClickHouseChannelProvider.class");
-        if (src == null) {
-            throw new IOException("ClickHouseChannelProvider.class is not on the classpath");
-        }
-        JarOutputStream out = new JarOutputStream(new FileOutputStream(dest));
-        try {
-            if ("jar".equals(src.getProtocol())) {
-                JarURLConnection connection = (JarURLConnection) src.openConnection();
-                JarFile jar = connection.getJarFile();
-                Enumeration<JarEntry> entries = jar.entries();
-                String prefix = "org/tpc/di/digen/ClickHouse";
-                while (entries.hasMoreElements()) {
-                    JarEntry entry = entries.nextElement();
-                    if (!entry.getName().startsWith(prefix) || entry.isDirectory()) {
-                        continue;
-                    }
-                    out.putNextEntry(new JarEntry(entry.getName()));
-                    copy(jar.getInputStream(entry), out);
-                    out.closeEntry();
-                }
-            } else {
-                File dir = new File(src.toURI()).getParentFile();
-                File[] classes = dir.listFiles();
-                if (classes == null) {
-                    throw new IOException("no classes in " + dir);
-                }
-                for (int i = 0; i < classes.length; i++) {
-                    File classFile = classes[i];
-                    if (!classFile.getName().startsWith("ClickHouse") || !classFile.getName().endsWith(".class")) {
-                        continue;
-                    }
-                    String name = "org/tpc/di/digen/" + classFile.getName();
-                    out.putNextEntry(new JarEntry(name));
-                    copy(new java.io.FileInputStream(classFile), out);
-                    out.closeEntry();
-                }
-            }
-        } catch (java.net.URISyntaxException e) {
-            throw new IOException(e);
-        } finally {
-            out.close();
-        }
-    }
-
-    private static void copy(InputStream in, JarOutputStream out) throws IOException {
-        try {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                out.write(buf, 0, n);
-            }
-        } finally {
-            in.close();
-        }
-    }
-
-    /** Absolute path of the jar or directory that contains this class. */
-    private static String digenClasspath() {
-        try {
-            URL url = DIGen.class.getProtectionDomain().getCodeSource().getLocation();
-            return new File(url.toURI()).getAbsolutePath();
-        } catch (Exception e) {
-            return "DIGen.jar";
-        }
-    }
-
     public void executePDGF() {
-        ProcessBuilder builder = new ProcessBuilder(this.pdgfArgs);
-        try {
-            builder.directory(new File(PDGF_HOME).getAbsoluteFile());
-            final Process process = builder.start();
-            new Thread() {
-                @Override
-                public void run() {
-                    BufferedReader in_err = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-                    try {
-                        String line;
-                        while ((line = in_err.readLine()) != null) {
-                            System.err.println(line);
-                        }
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                }
-            }.start();
-            new Thread() {
-                @Override
-                public void run() {
-                    BufferedReader in_std = new BufferedReader(new InputStreamReader(process.getInputStream()));
-                    try {
-                        String line;
-                        while ((line = in_std.readLine()) != null) {
-                            if (line.contains("PDGF v")) {
-                                DIGen.this.report.setPdgf_version(line.trim());
-                            } else if (line.contains(" TotalRecords ")) {
-                                DIGen.this.report.addRow_count(line);
-                            }
-                            System.out.println(line);
-                        }
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                }
-            }.start();
-            new Thread() {
-                @Override
-                public void run() {
-                    OutputStreamWriter out_std = new OutputStreamWriter(process.getOutputStream());
-                    try {
-                        BufferedReader bf = new BufferedReader(new InputStreamReader(System.in));
-                        String s = "";
-                        while (true) {
-                            s = bf.readLine();
-                            out_std.write(String.valueOf(s) + "\r\n");
-                            out_std.flush();
-                        }
-                    } catch (IOException e) {
-                        if (e.getMessage() == null || !e.getMessage().toLowerCase().contains("closed")) {
-                            e.printStackTrace();
-                        }
-                    }
-                }
-            }.start();
-            int retcode = process.waitFor();
-            if (retcode == 0) {
-                System.out.println("DIGen completed successfully.");
-                this.report.writeReport();
-                System.exit(0);
-            } else {
-                System.out.println("DIGen failed with non-zero return code from PDGF.");
+        File home = new File(PDGF_HOME).getAbsoluteFile();
+        System.setProperty("pdgf.log.folder", new File(home, "logs").getAbsolutePath());
+        if (this.clickhouseUrl != null) {
+            System.setProperty("digen.ch.outdir", this.outputDirForTables);
+            System.setProperty("digen.ch.database", this.clickhouseDatabase);
+            System.setProperty("digen.ch.url", this.clickhouseUrl);
+            System.setProperty("FileChannelProvider", "org.tpc.di.digen.ClickHouseChannelProvider");
+        }
+        final PrintStream original = System.out;
+        PrintStream tee = new PrintStream(new ReportOutput(original, this.report), true);
+        System.setOut(tee);
+        final DIGenReport report = this.report;
+        Thread hook = new Thread() {
+            @Override
+            public void run() {
+                DIGen.this.finish(original, report, false);
             }
-        } catch (IOException e) {
+        };
+        Runtime.getRuntime().addShutdownHook(hook);
+        try {
+            String[] args = this.pdgfArgs.toArray(new String[this.pdgfArgs.size()]);
+            PdGfLaunch.launch(home, args);
+            Runtime.getRuntime().removeShutdownHook(hook);
+            finish(original, report, true);
+        } catch (Throwable e) {
+            System.setOut(original);
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ignored) {
+                return;
+            }
             e.printStackTrace();
-        } catch (InterruptedException e) {
-            e.printStackTrace();
+        }
+    }
+
+    private boolean finished;
+
+    private void finish(PrintStream original, DIGenReport report, boolean exit) {
+        synchronized (this) {
+            if (this.finished) {
+                return;
+            }
+            this.finished = true;
+        }
+        System.setOut(original);
+        Integer code = PdGfLaunch.exitCode();
+        int rc = code == null ? 1 : code.intValue();
+        if (rc == 0) {
+            System.out.println("DIGen completed successfully.");
+            report.writeReport();
+        } else {
+            System.out.println("DIGen failed with non-zero return code from PDGF.");
+        }
+        if (exit) {
+            System.exit(rc);
+        }
+    }
+
+    /** Forwards stdout and keeps the lines the report file records. */
+    private static final class ReportOutput extends OutputStream {
+        private final OutputStream out;
+        private final DIGenReport report;
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+        ReportOutput(OutputStream out, DIGenReport report) {
+            this.out = out;
+            this.report = report;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            this.out.write(b);
+            accept(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            this.out.write(b, off, len);
+            for (int i = 0; i < len; i++) {
+                accept(b[off + i] & 0xff);
+            }
+        }
+
+        private void accept(int b) {
+            if (b == '\r') {
+                return;
+            }
+            if (b == '\n') {
+                String text = new String(this.line.toByteArray(), StandardCharsets.UTF_8);
+                this.line.reset();
+                if (text.contains("PDGF v")) {
+                    this.report.setPdgf_version(text.trim());
+                } else if (text.contains(" TotalRecords ")) {
+                    this.report.addRow_count(text);
+                }
+                return;
+            }
+            this.line.write(b);
         }
     }
 

@@ -1,0 +1,4 @@
+Manifest-Version: 1.0
+SplashScreen-Image: pdgf/gui/layout/mainInterface/images/PDGFSplash.png
+Main-Class: pdgf.gui.GuiController
+Class-Path: . config/ plugins/ lib/  plugins/lib/ lib/commons-lang-2.5.jar lib/commons-math-2.0.jar lib/flanagan.jar lib/log4j-1.2.15.jar lib/Parallel_java_pj20090405_Kaminsky.jar pdgf.jar

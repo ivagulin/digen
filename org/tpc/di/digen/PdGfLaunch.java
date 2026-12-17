@@ -13,14 +13,25 @@ import java.util.List;
  * install plugins.
  */
 public class PdGfLaunch {
+    private static volatile Class<?> controllerClass;
+
     public static void main(String[] args) throws Exception {
-        File home = new File(".").getAbsoluteFile();
+        launch(new File(".").getAbsoluteFile(), args);
+    }
+
+    /**
+     * Loads the shaded jar that defined this class, plus {@code home/plugins},
+     * and calls {@code pdgf.Controller.main}. That call uses {@code System.exit}
+     * when generation finishes. {@code pdgf.home} is the directory PDGF uses
+     * for config and dicts, so the jar itself can live under {@code target/}.
+     */
+    public static void launch(File home, String[] args) throws Exception {
+        System.setProperty("pdgf.home", home.getAbsolutePath());
         List<URL> urls = new ArrayList<URL>();
-        addJar(urls, new File(home, "pdgf.jar"));
-        addJars(urls, new File(home, "extlib"));
+        addCodeSource(urls);
         addJars(urls, new File(home, "plugins"));
-        // Skip the application loader. It has DIGen.jar, so parent-first lookup
-        // would define ClickHouseChannelProvider there, where PDGF is invisible.
+        // Skip the application loader. java -jar puts the same jar there, and
+        // parent-first lookup would define PDGF on a loader that is not a URLClassLoader.
         ClassLoader parent = ClassLoader.getSystemClassLoader().getParent();
         URLClassLoader loader = new URLClassLoader(urls.toArray(new URL[0]), parent);
         Thread.currentThread().setContextClassLoader(loader);
@@ -33,9 +44,28 @@ public class PdGfLaunch {
                 .getConstructor(ClassLoader.class)
                 .newInstance(loader);
         poolClass.getMethod("appendClassPath", classPath).invoke(pool, path);
-        Class<?> controller = Class.forName("pdgf.Controller", true, loader);
-        Method main = controller.getMethod("main", String[].class);
+        controllerClass = Class.forName("pdgf.Controller", true, loader);
+        Method main = controllerClass.getMethod("main", String[].class);
         main.invoke(null, new Object[] {args});
+    }
+
+    static Integer exitCode() {
+        try {
+            if (controllerClass == null) {
+                return null;
+            }
+            Object instance = controllerClass.getMethod("getInstance").invoke(null);
+            return (Integer) controllerClass.getMethod("getExitCode").invoke(instance);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void addCodeSource(List<URL> urls) throws Exception {
+        URL url = PdGfLaunch.class.getProtectionDomain().getCodeSource().getLocation();
+        if (url != null) {
+            urls.add(url);
+        }
     }
 
     private static void addJars(List<URL> urls, File dir) throws Exception {

@@ -1,0 +1,28 @@
+//comment
+
+
+	public static final String a ="aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n";
+	public static final String b = getFirst()+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n";
+	public static final String c = "aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"+getSecond();
+	public static final String d = getFirst()+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"+getSecond();
+	public static final String e = getFirst()+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"+getSecond();
+	public static final String f = getFirst()+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"+getSecond()+"ddddddd"+getThird();
+	public static final String g = getFirst()+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"+getSecond()+"ddddddd"+getThird()+"eeee";
+	public static final String multi = getFirst()
+											+"aaaaaa\"bbb\\\bbb\">>>+<<<cccc\n"
+											+getSecond()
+											;
+
+
+
+public static final String GENERATOR_DictList_desc = "Randomly (using the specified distribution) picking a line from a specified dictionary file. If "
+			+ NODE_PARSER_noRng
+			+ " is true than lines from file are correlate with row number of table (10th row in table = value of 10th row in file. With enabled <"
+			+ NODE_PARSER_unique
+			+ "> option you can not choose more distinct lines than available lines in source file (value of <"
+			+ NODE_PARSER_count
+			+ "> must not be greater than available lines in specified file";
+			
+
+			
+public static final String mean = getNodeINFO()+"foo \" asdfasf \\\" "+bar  ;

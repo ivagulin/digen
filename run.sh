@@ -22,7 +22,11 @@ mkfifo digen_fifo
 WRITER=$!
 
 set -o pipefail
-java -cp "DIGen.jar:commons-cli-1.2.jar:pdgf/pdgf.jar" org.tpc.di.digen.DIGen -sf "$SF" -o "$OUT" "${@:4}" < digen_fifo 2>&1 | tee "$LOG"
+java -Xmx32g \
+    --add-opens=java.base/java.net=ALL-UNNAMED \
+    --add-opens=java.base/java.lang=ALL-UNNAMED \
+    -jar "$ROOT/target/pdgf.jar" \
+    -sf "$SF" -o "$OUT" "${@:4}" < digen_fifo 2>&1 | tee "$LOG"
 RC=${PIPESTATUS[0]}
 
 kill "$WRITER" 2>/dev/null
